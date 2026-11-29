@@ -1,0 +1,102 @@
+# Retail Analyst
+
+A CLI for executives to ask retail questions, refine an analysis, and save a report with action items. Live mode uses Gemini and the four required tables in BigQuery’s public theLook eCommerce dataset. A synthetic offline mode makes the same query compiler, report renderer and safety controls reproducible without cloud credentials.
+
+**Start with the demo, then read the [architecture diagrams](docs/architecture.md), [technical design](docs/design.md), and [verification guide](docs/verification.md).**
+
+## Run the demo
+
+Use Python 3.11 or later on Linux or Windows Subsystem for Linux. Run these commands from the directory containing this README. Only Click is required for the offline demo and tests.
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install 'click>=8.1.8,<9'
+python -m retail
+```
+
+Try this conversation. The demo clock is 15 July 2025, and the fixture covers January through June 2025. The default executive, Alex, can analyze products 101 and 102. Blair can analyze product 201.
+
+```text
+Compare revenue for products 101 and 102 in Q1 2025
+Which months explain the gap?
+Save report for Client X
+Delete all reports mentioning Client X
+CANCEL
+Open report 1
+Delete all the reports we made in this conversation
+```
+
+The last command previews the affected reports. Type the specific `CONFIRM` command printed in that preview to commit. A fresh state directory starts at report #1. Use `exit` to finish, or `new conversation` to clear conversational context while preserving the report library.
+
+**Example result.** Product 101 earns $884 on 40 completed units and product 102 earns $768 on 24. Product 101’s realized price is lower ($22.10 versus $32.00), but its higher unit volume produces a $116 revenue lead. March contributes $104, or 89.7% of the quarter’s net difference. The report suggests checking stock availability before attributing the gap to demand. These figures describe the synthetic fixture.
+
+Other entry points:
+
+```bash
+python -m retail --demo-user blair
+python -m retail --help
+python -m unittest discover -s tests -v
+```
+
+Useful prompts include “what data is available?”, “monthly revenue in Q1 2025”, “compare spend per buyer in California and Texas in Q1 2025”, “top 3 customers in Q1 2025”, and “create a report for Q1 2025 including insights and action items”. Type `scope` to see permitted IDs and `help` for report commands.
+
+## Run against Gemini and BigQuery
+
+1. Activate the virtual environment and install the complete dependencies.
+
+   ```bash
+   python -m pip install -r requirements.txt
+   ```
+
+2. Enable BigQuery in a billing project. The authenticated identity needs permission to create query jobs in that project and read the public dataset in the US location. Configure Application Default Credentials and the billing project. Authorized deployments may instead provide workload credentials through their normal Google Cloud setup. [Google ADC instructions](https://cloud.google.com/docs/authentication/set-up-adc-local-dev-environment)
+
+   ```bash
+   gcloud auth application-default login
+   export GOOGLE_CLOUD_PROJECT='your-billing-project'
+   gcloud auth application-default set-quota-project "$GOOGLE_CLOUD_PROJECT"
+   ```
+
+3. Supply a Gemini API key with access to a model supporting JSON responses. The default is `gemini-3.5-flash-lite`. Set `GEMINI_MODEL` to override it. In Bash, this prompt keeps the key out of shell history. [Gemini API keys](https://ai.google.dev/gemini-api/docs/api-key)
+
+   ```bash
+   read -rs -p 'Gemini API key: ' GEMINI_API_KEY
+   echo
+   export GEMINI_API_KEY
+   ```
+
+4. Have the workstation administrator install a product entitlement file. Copy `config/access.example.json` to `access.local.json`, replace the example key with the permitted OS login (shown by `id -un`), and set its list to the approved theLook product IDs. Each list accepts 1–100 positive integer IDs. The sample IDs are illustrative. A wider authorized assortment and longer period may be needed for a three-buyer aggregate.
+
+   ```bash
+   cp config/access.example.json access.local.json
+   # Edit access.local.json before installing it.
+   sudo install -d -m 0755 /etc/retail-analyst
+   sudo install -o root -g root -m 0644 access.local.json /etc/retail-analyst/access.json
+   ```
+
+   Run the CLI as the executive’s normal OS user. It reads the kernel login and verifies root ownership and write permissions on the entitlement path. Permissions are checked again before each turn. Demo users are available only in fixture mode. Operators running the public-data prototype control their machines and ADC credentials. The multi-tenant production boundary is described in the design.
+
+5. Start the live session.
+
+   ```bash
+   python -m retail --mode live
+   ```
+
+   Try “monthly revenue for my assortment from 2024-01-01 through 2025-12-31.” Then ask “break that down by product.” The public dataset changes over time. The CLI labels empty or privacy-suppressed selections. The default per-job cap is 100,000,000 billed bytes. Operators can adjust `RETAIL_MAX_BYTES` up to 1,000,000,000. At most two warehouse jobs run in one turn.
+
+## Where data goes
+
+The default `.retail-state/demo/` and `.retail-state/live/` directories hold separate SQLite report libraries and JSONL traces. Override the parent with `--state-dir PATH`. State, local access mappings, credentials and generated traces are excluded from version control. Session plans and unconfirmed deletions live in memory. Live mode sends the user’s question, approved examples and prior structured plan to Gemini. Warehouse results are rendered locally from validated aggregate rows.
+
+## Repository map
+
+| Path | Responsibility |
+|---|---|
+| `retail/__main__.py`, `agent.py` | Identity, CLI, conversation routing, failure recovery, traces |
+| `retail/planning.py`, `examples.json` | Gemini planning, local parser and illustrative method retrieval |
+| `retail/domain.py`, `warehouse.py` | Semantic contract, product scope, SQL compiler, fixture and BigQuery adapters |
+| `retail/render.py`, `reports.py` | Evidence-based findings, action items, owned reports and confirmed deletion |
+| `tests/` | Executable functional, privacy, resilience and adapter checks |
+| `docs/` | Production architecture, design rationale, evaluation and walkthrough |
+
+**Verification status.** The offline suite and interactive CLI were exercised locally. Cloud adapter contracts were tested with controlled responses. A credentialed end-to-end run against Google is still pending.

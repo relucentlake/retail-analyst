@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+.retail-state/
+.env
+access.local.json
+*.sqlite*
+*.jsonl

@@ -1,0 +1,30 @@
+[
+  {
+    "id": "revenue", "version": 1, "terms": ["revenue","sales","spend","quarter"],
+    "question": "What were completed sales in Q1 for my assortment?",
+    "sql": "SELECT SUM(price) AS revenue FROM scoped_items WHERE day >= @start AND day < @end HAVING COUNT(DISTINCT buyer) >= 3",
+    "report": "The Q1 fixture total for products 101 and 102 is USD 1,652 across 64 completed units.",
+    "method": "Sum completed item sale prices after filtering to entitled products and the UTC reporting period."
+  },
+  {
+    "id": "regional", "version": 1, "terms": ["state","underspend","underspending","california","texas"],
+    "question": "Why is spending per active buyer different between two states?",
+    "sql": "SELECT state, SUM(price)/COUNT(DISTINCT buyer) AS spend_per_buyer FROM scoped_items GROUP BY state HAVING COUNT(DISTINCT buyer) >= 3",
+    "report": "For the Q1 fixture, California averages USD 228 per buyer and Texas USD 185. Compare units per buyer and unit price before attributing the difference to customer preferences.",
+    "method": "Use distinct active buyers in each state as the denominator. Describe measurable differences and separate hypotheses."
+  },
+  {
+    "id": "mix", "version": 1, "terms": ["compare","gap","differ","product","products"],
+    "question": "Which months account for the completed-sales gap between two products?",
+    "sql": "SELECT month, product, SUM(price) AS revenue FROM scoped_items GROUP BY month, product HAVING COUNT(DISTINCT buyer) >= 3",
+    "report": "March has the largest absolute fixture gap, USD 104 in favor of product 101. Inspect unit volumes and realized price in that month.",
+    "method": "Preserve both product and month. Compare months with both products present and label omitted small groups."
+  },
+  {
+    "id": "rank", "version": 1, "terms": ["customers","customer","rank","top"],
+    "question": "How much did the highest-spending customers spend?",
+    "sql": "SELECT SUM(price) AS spend FROM scoped_items WHERE (SELECT COUNT(DISTINCT buyer) FROM scoped_items) >= 5 GROUP BY buyer ORDER BY spend DESC LIMIT @n",
+    "report": "Show anonymous spending ranks within this answer. A person's identity is unnecessary for comparing the distribution.",
+    "method": "Rank spend inside the authorized cohort. Never emit direct or reusable customer identifiers."
+  }
+]
