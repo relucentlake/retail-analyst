@@ -40,7 +40,7 @@ def offline(text, previous, today, scope):
     vocab = set(("what was were is are our the for of in on from to and or with a an me show give list please compare comparison compared "
                  "between vs versus why do did they differ differently by break that down it those same them how about instead "
                  "which months month monthly explain explains most gap sales sell revenue spend spending total per buyer buyers active "
-                 "customer customers top highest lowest bottom products product id ids units price average orders order performance "
+                 "customer customers top highest lowest bottom products product id ids units price average orders order performance perform now "
                  "states state region regional users user underspend underspending q quarter last this current year all my report create generate "
                  "prepare make write include including insights findings actions action items recommendations next as at through "
                  "jan january feb february mar march apr april may june jun july jul august aug september sep october oct "

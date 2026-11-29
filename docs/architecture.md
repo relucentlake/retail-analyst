@@ -54,7 +54,7 @@ sequenceDiagram
     API->>R: Same authenticated user and conversation
     R->>DB: Lock challenge, verify current grants and match revisions
     alt Valid and unused
-        R->>DB: Delete snapshot, consume challenge, write receipt and outbox; commit
+        R->>DB: Delete snapshot, consume challenge, commit deletion, receipt and outbox
         R-->>U: Deleted count and receipt
     else Expired, changed or cancelled
         R-->>U: Request a new preview

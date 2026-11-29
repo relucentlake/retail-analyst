@@ -80,6 +80,7 @@ class Agent:
 
     def dispatch(self,text):
         low = text.casefold().strip(" .?!")
+        low = re.sub(r"^(?:(?:can|could|would) you (?:please )?|please )", "", low)
         if not text or len(text)>1600:
             raise Problem("Enter a retail question of 1 to 1,600 characters.")
         if low == "cancel": return self.lib.cancel()
@@ -115,12 +116,15 @@ class Agent:
         if low.startswith("save"):
             match = re.fullmatch(r"save (?:a |the |this )?report(?: with (?:two |2 )?action items)?(?: for (.+))?",low)
             if not match: raise Problem("Use “save report”, optionally followed by “for Client X”. Run the desired analysis first.")
-            tag = next((t for t in self.tags if t.casefold()==match[1]),None)
-            if match[1] and not tag: raise Problem("Use a configured business label for the report.")
+            qualifier = match[1]
+            if qualifier in ("next quarter", "next month", "the next period"):
+                qualifier = None
+            tag = next((t for t in self.tags if t.casefold()==qualifier),None)
+            if qualifier and not tag: raise Problem("Use a configured business label for the report.")
             if not self.result: raise Problem("Run a successful analysis before saving a report.")
             return self.save(tag)
         if re.fullmatch(r"(?:create|generate|prepare|write|make) (?:a |the )?report(?: with (?:two |2 )?action items)?",low) and self.result:
-            return render(*self.result,report=True)[1]
+            return self.report_content()[1]
         if set(product_ids(text))-set(self.scope):
             raise Problem("The requested product selection is outside your permitted assortment.")
         if re.search(r"\bchurn\b",low):
@@ -169,11 +173,16 @@ class Agent:
         truncated = len(rows)>plan.limit
         self.plan = requested_plan
         self.result = (plan, rows[:plan.limit], truncated)
+        self.result_notes = tuple(prefix)
         report = bool(re.search(r"\b(report|action items|recommendations)\b",low))
         return "\n".join([*prefix,render(*self.result,report=report)[1]])
 
+    def report_content(self):
+        title, body = render(*self.result, report=True)
+        return title, "\n".join([*self.result_notes, body])
+
     def save(self,tag):
-        title, body = render(*self.result,report=True)
+        title, body = self.report_content()
         if tag: title, body = tag+" | "+title, tag+"\n"+body
         report_id = self.lib.save(title,body)
         self.event("report_saved")
