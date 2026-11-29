@@ -1,0 +1,49 @@
+name: Docker
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the demo image and run the application tests inside it
+        run: |
+          touch retail/.build-context-canary
+          docker build -t retail-analyst .
+          docker run --rm --network none --entrypoint sh retail-analyst -ec 'test "$(id -u)" -ne 0 && test ! -e /app/retail/.build-context-canary'
+          docker run --rm --network none --entrypoint python \
+            --mount "type=bind,src=$PWD/tests,dst=/tests,readonly" \
+            retail-analyst -m unittest discover -s /tests -v
+      - name: Save a demo report and reopen it in a fresh container
+        run: |
+          volume="retail-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker volume rm "$volume" >/dev/null' EXIT
+          args=(--rm -i --network none --mount "type=volume,src=$volume,dst=/var/lib/retail-analyst")
+          printf '%s\n' 'revenue in Q1 2025' 'save report' 'exit' |
+            docker run "${args[@]}" retail-analyst > "$RUNNER_TEMP/retail-save.txt"
+          grep -F 'Saved report #1.' "$RUNNER_TEMP/retail-save.txt"
+          printf '%s\n' 'open report 1' 'exit' |
+            docker run "${args[@]}" retail-analyst > "$RUNNER_TEMP/retail-open.txt"
+          grep -F '$1,652.00' "$RUNNER_TEMP/retail-open.txt"
+      - name: Verify the live image recognizes the host login and mounted policy
+        run: |
+          docker build --build-arg APP_USER="$(id -un)" --build-arg APP_UID="$(id -u)" -t retail-analyst-live .
+          policy=$(mktemp -d)
+          printf '{"%s":[101,102]}\n' "$(id -un)" > "$policy/access.json"
+          sudo chown -R root:root "$policy"
+          sudo chmod 0755 "$policy"
+          # Exercise live startup and scope lookup using offline test credentials.
+          adc="$RUNNER_TEMP/retail-test-adc.json"
+          printf '%s\n' '{"type":"authorized_user","client_id":"fixture","client_secret":"fixture","refresh_token":"fixture"}' > "$adc"
+          chmod 0600 "$adc"
+          printf '%s\n' 'scope' 'exit' | docker run --rm -i --network none \
+            -e GOOGLE_CLOUD_PROJECT=retail-test -e GEMINI_API_KEY=fixture \
+            -e GOOGLE_APPLICATION_CREDENTIALS=/run/retail-adc.json \
+            --mount "type=bind,src=$adc,dst=/run/retail-adc.json,readonly" \
+            --mount "type=bind,src=$policy,dst=/etc/retail-analyst,readonly" \
+            retail-analyst-live --mode live > "$RUNNER_TEMP/retail-scope.txt"
+          grep -F "$(id -un) · authorized product IDs: 101, 102" "$RUNNER_TEMP/retail-scope.txt"
+          grep -F 'Authorized product IDs: 101, 102' "$RUNNER_TEMP/retail-scope.txt"

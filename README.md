@@ -4,6 +4,42 @@ A LangGraph-powered CLI for executives to ask retail questions, refine an analys
 
 **Start with the demo, then read the [architecture diagrams](docs/architecture.md), [technical design](docs/design.md), and [verification guide](docs/verification.md).**
 
+## Run with Docker
+
+From the repository root, build the image and start the interactive demo. It runs as a non-root user and needs no cloud credentials.
+
+```bash
+docker build -t retail-analyst .
+docker run --rm -it --network none \
+  --mount type=volume,src=retail-analyst-demo,dst=/var/lib/retail-analyst \
+  retail-analyst
+```
+
+Try `Compare revenue for products 101 and 102 in Q1 2025`, then `save report`. After `exit`, run the same container command again and enter `list reports`. The named volume retains the library and traces.
+
+### Live mode with Docker on Linux
+
+Complete the Google credentials and administrator-managed product policy steps in [the live setup](#run-against-gemini-and-bigquery). For a standard Linux Docker Engine, build the image with the executive’s host login and numeric UID. The CLI uses that identity to look up grants, and the UID lets the process read the owner-only ADC file. Run the commands as the same user who completed the Google sign-in.
+
+```bash
+docker build -t retail-analyst-live \
+  --build-arg APP_USER="$(id -un)" --build-arg APP_UID="$(id -u)" .
+```
+
+Export `GOOGLE_CLOUD_PROJECT` and `GEMINI_API_KEY` in the current shell. If you used this project’s local setup, run `. "$HOME/.config/retail-analyst/cloud.env"` to load them. Start the live CLI with read-only mounts for Google credentials and the administrator’s policy directory:
+
+```bash
+docker run --rm -it \
+  -e GOOGLE_CLOUD_PROJECT -e GEMINI_API_KEY -e GEMINI_MODEL -e RETAIL_MAX_BYTES \
+  -e GOOGLE_APPLICATION_CREDENTIALS=/run/retail-adc.json \
+  --mount "type=bind,src=${GOOGLE_APPLICATION_CREDENTIALS:-$HOME/.config/gcloud/application_default_credentials.json},dst=/run/retail-adc.json,readonly" \
+  --mount type=bind,src=/etc/retail-analyst,dst=/etc/retail-analyst,readonly \
+  --mount "type=volume,src=retail-analyst-live-$(id -u),dst=/var/lib/retail-analyst" \
+  retail-analyst-live --mode live
+```
+
+The image build copies the Python package, its example questions, and dependencies. Runtime secrets, existing report databases, and local access mappings stay outside the build context. The Docker test workflow runs the offline suite inside the image and checks report persistence and policy ownership.
+
 ## Run the demo
 
 Use Python 3.11 or later on Linux or Windows Subsystem for Linux. Run these commands from the directory containing this README. LangGraph runs the workflow in both modes. The demo runs entirely on the fixture.

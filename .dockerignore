@@ -1,0 +1,7 @@
+**
+!Dockerfile
+!requirements.txt
+!retail/
+retail/**
+!retail/*.py
+!retail/examples.json
