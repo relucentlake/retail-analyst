@@ -207,6 +207,42 @@ class FixtureTest(unittest.TestCase):
         self.assertIn("Saved report #1",result.output)
         live = CliRunner().invoke(main,["--mode","live","--demo-user","alex"])
         self.assertNotEqual(live.exit_code,0)
+    def test_graph_interrupt_resumes_without_replaying_side_effects(self):
+        self.saved()
+        lib = self.a.lib
+        with patch.object(lib, "preview", wraps=lib.preview) as preview, \
+             patch.object(lib, "confirm", wraps=lib.confirm) as confirm:
+            token = self.token()
+            config = {"configurable": {"thread_id": self.a.pending_thread}}
+            self.assertEqual(self.a.graph.get_state(config).next, ("approval",))
+            confirm.assert_not_called()
+            self.assertEqual(len(lib.list()), 1)
+            self.assertIn("Deleted 1", self.a.turn("CONFIRM " + token))
+            self.assertIn("invalid", self.a.turn("CONFIRM " + token))
+            preview.assert_called_once()
+            confirm.assert_called_once_with(token)
+            self.assertIsNone(self.a.checkpoints.get_tuple(config))
+        self.assertNotIn(token, (self.path/"trace.jsonl").read_text())
+
+    def test_failed_resume_discards_checkpoint_and_challenge(self):
+        self.saved()
+        token = self.token()
+        config = {"configurable": {"thread_id": self.a.pending_thread}}
+        self.assertIn("invalid", self.a.turn("confirm malformed"))
+        self.assertIsNone(self.a.checkpoints.get_tuple(config))
+        self.assertIsNone(self.a.lib.pending)
+        self.assertIn("invalid", self.a.turn("confirm " + token))
+        self.assertEqual(len(self.a.lib.list()), 1)
+
+    def test_graph_validates_provider_plan_before_warehouse(self):
+        self.a.planner = Gemini("dummy", "gemini-test")
+        outside = replace(BASE, products=(201,))
+        with patch.object(self.a.planner, "plan", return_value=("query", outside)), \
+             patch.object(self.wh, "run") as query:
+            self.assertIn("outside", self.a.turn("total revenue in Q1 2025"))
+            query.assert_not_called()
+        self.assertIsNone(self.a.checkpoints.get_tuple({"configurable": {"thread_id": self.a.trace}}))
+
     def test_read_only_fixture(self):
         with self.assertRaises(sqlite3.OperationalError):
             self.wh.db.execute("DELETE FROM order_items")

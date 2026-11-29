@@ -111,6 +111,9 @@ class LocalWarehouse:
     def __init__(self):
         self.db = fixture()
 
+    def close(self):
+        self.db.close()
+
     def run(self, plan, scope, trace, alternate=False):
         sql, params = compile_query(plan, scope, "sqlite", alternate)
         try:
@@ -125,6 +128,9 @@ class BigQueryWarehouse:
         self.bq = bigquery
         self.client = bigquery.Client(project=project)
         self.max_bytes = max_bytes
+
+    def close(self):
+        self.client.close()
 
     def run(self, plan, scope, trace, alternate=False):
         from concurrent.futures import TimeoutError

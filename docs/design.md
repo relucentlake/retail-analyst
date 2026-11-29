@@ -31,7 +31,7 @@ For “why,” the prototype reports descriptive differences in price and units.
 
 | Component | Choice and reason |
 |---|---|
-| Client and orchestration | Click supplies CLI parsing, input and a test runner. Explicit Python control flow makes two side-effect boundaries inspectable: warehouse jobs and library writes. The prototype uses one planning call and at most two warehouse jobs per turn. |
+| Client and orchestration | Click handles terminal input. A compiled LangGraph StateGraph routes each turn through the application’s policy checks, plan validation, query execution and rendering. A bounded query edge handles one repair or coarser aggregate. An interrupt separates the deletion preview from its transactional commit. |
 | Planner | Gemini Flash-Lite through the `generateContent` REST interface. Its job is short structured interpretation. The administrator can select another compatible Gemini model and run the same evaluations. Responses are parsed and checked locally. |
 | Warehouse | BigQuery already hosts the four required tables. A dedicated broker owns parameter binding, data rules, job location, timeouts and scan caps. Production authorized views remove PII columns from the runtime read surface. |
 | Compute and identity | Cloud Run hosts stateless API, broker and library services. IAP handles corporate sign-in. Each service has its own identity and narrow permissions. End-user identity comes from a verified assertion. |
@@ -39,7 +39,7 @@ For “why,” the prototype reports descriptive differences in price and units.
 | Knowledge | Cloud Storage holds immutable reviewed trio revisions. Full-text search and pgvector share the PostgreSQL store at initial scale. Exact keyword matches help with retail terms, embeddings help with paraphrases. Reconsider a separate index when measured load warrants it. |
 | Telemetry | OpenTelemetry spans connect the conversation and warehouse job. Cloud Logging, Trace and Monitoring support investigation without collecting customer fields. Audit events have restricted access separate from routine performance metrics. |
 
-**Framework experience.** Framework experience demonstrated here includes Click options and validation, interactive input, configuration errors, selectable modes and end-to-end command tests with Click’s test runner.
+**Framework experience.** This project demonstrates typed LangGraph state, conditional transitions, bounded recovery, interrupt/resume, checkpoint cleanup, and integration with Click’s interactive command loop.
 
 ## Hybrid intelligence and the learning loop
 
@@ -65,7 +65,7 @@ The library owns report bodies and never mutates warehouse data. Locally an immu
 
 A preview snapshots up to 100 matches and lists every affected ID and title. The one-use random challenge is bound to the owner, conversation, scope and snapshot, and expires after two minutes. A different command, cancellation, invalid code, or process exit invalidates it. Confirmation deletes only those IDs under the same owner and scope. A changed row count rolls back the whole transaction. Reports saved after preview survive. The application never interprets a bare “yes” as approval.
 
-For production, use immutable report revisions, PostgreSQL row-level security and a durable confirmation record. On commit, lock the record, verify principal/scope, expiry and report revisions, write the deletion and a receipt in one transaction. Store an idempotency key so a client retry can retrieve the original outcome after a lost response. Limit challenge attempts, expire pending requests, audit actor/count/receipt, and define backup expiry with the client. The prototype’s confirmation is process-local, so a restart requires a fresh preview.
+For production, use immutable report revisions, PostgreSQL row-level security and a durable confirmation record. On commit, lock the record, verify principal/scope, expiry and report revisions, write the deletion and a receipt in one transaction. Store an idempotency key so a client retry can retrieve the original outcome after a lost response. Limit challenge attempts, expire pending requests, audit actor/count/receipt, and define backup expiry with the client. The prototype’s LangGraph checkpointer is process-local. Only an outstanding approval keeps a checkpoint between turns. A subsequent confirmation resumes the same interrupt, and the report library checks the challenge before opening the deletion transaction. A restart requires a fresh preview.
 
 ## Resilience, cost and operations
 
@@ -110,3 +110,5 @@ A new tool declares input schema, required scope, side effects, cost, timeout an
 - Google documents structured Gemini responses, the generation API and the default model’s capabilities. [Structured output](https://ai.google.dev/gemini-api/docs/structured-output) · [Generate content](https://ai.google.dev/api/generate-content) · [Gemini model](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite)
 - BigQuery documents query parameters, job execution and authorized views. [Parameters](https://cloud.google.com/bigquery/docs/parameterized-queries) · [Running queries](https://cloud.google.com/bigquery/docs/running-queries) · [Authorized views](https://cloud.google.com/bigquery/docs/authorized-views)
 - Google documents authenticated ingress and local credential setup. [Cloud Run and IAP](https://cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run) · [Application Default Credentials](https://cloud.google.com/docs/authentication/set-up-adc-local-dev-environment)
+
+The prototype uses the documented graph and interrupt APIs. [LangGraph Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api) · [LangGraph interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts)

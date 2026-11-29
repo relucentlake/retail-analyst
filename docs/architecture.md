@@ -5,7 +5,7 @@ The executive asks a question through an authenticated client. The planner propo
 ```mermaid
 flowchart TB
     exec["Executive · chat or CLI"] -->|"HTTPS · company SSO"| iap["Identity-Aware Proxy"]
-    iap -->|"signed identity"| app["Cloud Run · conversation API"]
+    iap -->|"signed identity"| app["Cloud Run · LangGraph conversation API"]
     app -->|"read session, rights, style and memory"| pg[("Cloud SQL · PostgreSQL")]
     app -->|"eligible example search"| index[("PostgreSQL · full-text + pgvector")]
     app -->|"question, method examples, prior plan"| gem["Gemini · structured planning"]
@@ -29,6 +29,30 @@ flowchart TB
     query -.-> obs
     lib -.-> obs
 ```
+
+## Executable prototype workflow
+
+```mermaid
+flowchart LR
+    start([CLI turn]) --> route{Command and policy}
+    route -->|analysis| plan[Plan and validate]
+    plan -->|scoped plan| query[Query warehouse]
+    query -->|one permitted recovery| query
+    query --> render[Render aggregates]
+    route -->|list, read or save| library[Report library]
+    route -->|delete request| preview[Preview exact matches]
+    preview -->|matches| approval[Interrupt for confirmation]
+    approval -->|resume with code| commit[Check challenge and commit]
+    approval -->|cancel| done([Finish turn])
+    preview -->|no matches| done
+    plan -->|schema answer| done
+    route -->|session command| done
+    commit --> done
+    render --> done
+    library --> done
+```
+
+Each CLI process owns one compiled graph. It creates a fresh run ID for a new turn and uses the pending run ID only for a confirmation or cancellation. The approval node can run again on resume. Preview generation and the SQLite transaction are separate nodes, so resuming the interrupt does not repeat either operation. An intervening question discards the checkpoint and the pending challenge.
 
 ## One request across the boundary
 

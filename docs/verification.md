@@ -2,7 +2,7 @@
 
 ## Reproduce the tests
 
-From the repository root, run `python -m unittest discover -s tests -v`. The suite requires Python and Click. It builds isolated fixtures and temporary libraries, and makes no external API calls.
+From the repository root, run `python -m unittest discover -s tests -v`. Install the dependencies from `requirements.txt` first. It builds isolated fixtures and temporary libraries, and makes no external API calls.
 
 | Check | Oracle or condition |
 |---|---|
@@ -13,6 +13,7 @@ From the repository root, run `python -m unittest discover -s tests -v`. The sui
 | Privacy and scope | Reject direct identifiers, invalid output fields, arbitrary plan fields and out-of-scope product IDs. Suppress small groups and check anonymous customer ranks. |
 | Report lifecycle | Test cancellation, expiry, replay, another owner, changed scope, snapshot isolation and all-or-nothing deletion after a concurrent change. |
 | Recovery | Exercise syntax repair, budget denial, empty-group recovery to the same filtered total and model rate limits. Check the request budget and a successful subsequent turn. |
+| Graph interrupt | Confirm the graph pauses before a write, resumes without regenerating the preview, commits once, and discards its checkpoint on completion or invalid confirmation. |
 | Provider boundaries | Verify the Gemini payload and parser, BigQuery query parameters, all four table references, location, byte cap, disabled job resubmission and job metadata. These use local adapter tests. |
 | Independent reproduction | Both SQLite query shapes agree for every supported metric / grouping combination. The ordinary CLI entry point also creates a report. |
 
@@ -26,7 +27,7 @@ From the repository root, run `python -m unittest discover -s tests -v`. The sui
 
 ## Credentialed acceptance run
 
-A credentialed setup check verified Gemini planning, a successful BigQuery connection query, the four table schemas and a dry run of the generated comparison SQL. To reproduce these checks and validate a full CLI session after installing the entitlement file:
+The rewritten graph was invoked with the real Gemini and BigQuery adapters, products 101 and 102, and a temporary report library. The passing run used Gemini planning with no parser fallback, returned $97.95, four units and four buyers for 2024–2026, and agreed with an independent item-table query. It also saved, previewed and deleted one temporary report. The demo CLI was tested separately as a subprocess. To reproduce the cloud check through the host CLI after installing the entitlement file:
 
 1. Run a scoped, dated question against a sufficiently large authorized assortment. Require a live BigQuery job ID and a trace with Gemini planning and no parser fallback.
 2. Independently execute the reference query below in the same project for the approved IDs and dates. Supply named parameters through the BigQuery client or replace them with the exact reviewer-controlled values in the console. Reconcile revenue to one cent and verify cohort eligibility.

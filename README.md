@@ -1,17 +1,17 @@
 # Retail Analyst
 
-A CLI for executives to ask retail questions, refine an analysis, and save a report with action items. Live mode uses Gemini and the four required tables in BigQuery’s public theLook eCommerce dataset. A synthetic offline mode makes the same query compiler, report renderer and safety controls reproducible without cloud credentials.
+A LangGraph-powered CLI for executives to ask retail questions, refine an analysis, and save a report with action items. Live mode uses Gemini and the four required tables in BigQuery’s public theLook eCommerce dataset. A synthetic offline mode makes the same query compiler, report renderer and safety controls reproducible without cloud credentials.
 
 **Start with the demo, then read the [architecture diagrams](docs/architecture.md), [technical design](docs/design.md), and [verification guide](docs/verification.md).**
 
 ## Run the demo
 
-Use Python 3.11 or later on Linux or Windows Subsystem for Linux. Run these commands from the directory containing this README. Only Click is required for the offline demo and tests.
+Use Python 3.11 or later on Linux or Windows Subsystem for Linux. Run these commands from the directory containing this README. LangGraph runs the workflow in both modes. The demo runs entirely on the fixture.
 
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install 'click>=8.1.8,<9'
+python -m pip install -r requirements.txt
 python -m retail
 ```
 
@@ -82,11 +82,11 @@ Useful prompts include “what data is available?”, “monthly revenue in Q1 2
    python -m retail --mode live
    ```
 
-   Try “monthly revenue for my assortment from 2024-01-01 through 2025-12-31.” Then ask “break that down by product.” The public dataset changes over time. The CLI labels empty or privacy-suppressed selections. The default per-job cap is 100,000,000 billed bytes. Operators can adjust `RETAIL_MAX_BYTES` up to 1,000,000,000. At most two warehouse jobs run in one turn.
+   Try “Give me one combined revenue total for my authorized assortment from January 1, 2024 up to but excluding January 1, 2027.” Then ask “break that down by product.” The public dataset changes over time. The CLI labels empty or privacy-suppressed selections. The default per-job cap is 100,000,000 billed bytes. Operators can adjust `RETAIL_MAX_BYTES` up to 1,000,000,000. At most two warehouse jobs run in one turn.
 
 ## Where data goes
 
-The default `.retail-state/demo/` and `.retail-state/live/` directories hold separate SQLite report libraries and JSONL traces. Override the parent with `--state-dir PATH`. State, local access mappings, credentials and generated traces are excluded from version control. Session plans and unconfirmed deletions live in memory. Live mode sends the user’s question, approved examples and prior structured plan to Gemini. Warehouse results are rendered locally from validated aggregate rows.
+The default `.retail-state/demo/` and `.retail-state/live/` directories hold separate SQLite report libraries and JSONL traces. Override the parent with `--state-dir PATH`. State, local access mappings, credentials and generated traces are excluded from version control. Session plans live in memory. LangGraph pauses at a deletion preview and keeps its checkpoint in memory until the next turn or process exit. The CLI discards completed checkpoints and disables automatic LangSmith tracing during graph execution. Live mode sends the user’s question, approved examples and prior structured plan to Gemini. Warehouse results are rendered locally from validated aggregate rows.
 
 ## Repository map
 
@@ -99,4 +99,4 @@ The default `.retail-state/demo/` and `.retail-state/live/` directories hold sep
 | `tests/` | Executable functional, privacy, resilience and adapter checks |
 | `docs/` | Production architecture, design rationale, evaluation and walkthrough |
 
-**Verification status.** All 28 local tests passed. A live Gemini request produced the expected Q1 2025 product-comparison plan. BigQuery executed a connection query, exposed metadata for all four required tables, and validated the SQL generated from that plan in a dry run. A full live CLI session also requires the administrator-installed entitlement file.
+**Verification status.** All 31 offline tests passed. A separate CLI process exercised comparison, follow-up, save, preview and confirmation. In a live graph integration run, Gemini planned the combined total for products 101 and 102 for 2024–2026. BigQuery returned $97.95 across four units and four buyers, matching independent SQL. The integration used a temporary report library and the previously authorized product IDs. The host CLI separately verifies its administrator-installed access file at startup and before each turn.

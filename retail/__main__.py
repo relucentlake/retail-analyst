@@ -59,14 +59,17 @@ def main(mode, demo_user, state_dir):
     agent = Agent(warehouse,planner,lib,Audit(state_dir/"trace.jsonl"),today,scope)
     source = "synthetic fixture · clock 2025-07-15" if mode=="demo" else "Gemini + BigQuery · UTC"
     click.echo(f"Retail Analyst | {source}\n{owner} · authorized product IDs: {', '.join(map(str,scope))}\nType help for examples or exit to finish.")
-    while True:
-        try: text = click.prompt("you",prompt_suffix="> ")
-        except (click.Abort,EOFError,KeyboardInterrupt): break
-        if text.strip().lower() in ("exit","quit"): break
-        if mode == "live" and read_scope(owner) != scope:
-            raise click.ClickException("Product permissions changed. Restart the session to load the new scope.")
-        click.echo(agent.turn(text))
-    lib.db.close()
+    try:
+        while True:
+            try: text = click.prompt("you",prompt_suffix="> ")
+            except (click.Abort,EOFError,KeyboardInterrupt): break
+            if text.strip().lower() in ("exit","quit"): break
+            if mode == "live" and read_scope(owner) != scope:
+                raise click.ClickException("Product permissions changed. Restart the session to load the new scope.")
+            click.echo(agent.turn(text))
+    finally:
+        lib.db.close()
+        warehouse.close()
 
 if __name__=="__main__":
     main()
