@@ -99,4 +99,4 @@ The default `.retail-state/demo/` and `.retail-state/live/` directories hold sep
 | `tests/` | Executable functional, privacy, resilience and adapter checks |
 | `docs/` | Production architecture, design rationale, evaluation and walkthrough |
 
-**Verification status.** The offline suite and interactive CLI were exercised locally. Cloud adapter contracts were tested with controlled responses. A credentialed end-to-end run against Google is still pending.
+**Verification status.** All 28 local tests passed. A live Gemini request produced the expected Q1 2025 product-comparison plan. BigQuery executed a connection query, exposed metadata for all four required tables, and validated the SQL generated from that plan in a dry run. A full live CLI session also requires the administrator-installed entitlement file.

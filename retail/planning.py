@@ -132,7 +132,10 @@ class Gemini:
                   "states (array of spelled US states), limit (1 to 50), order (highest, lowest, chronological). "
                   f"Metrics: {METRICS}. Groups: {GROUPS}. Use customer_rank with revenue only. "
                   "Dates are ISO with exclusive end. Default to last complete quarter. Retain previous filters and metric "
-                  "for follow-ups; reset for new independent questions. For monthly comparisons keep both dimensions. "
+                  "for follow-ups; reset for new independent questions. A quarter in a comparison sets the date filter. "
+                  "For a comparison of products over one quarter, use group=product and one total per product. "
+                  "Use month_product only when the user asks for months, a trend or a monthly breakdown. "
+                  "Select the grouping from the current question even when a retrieved example has a different grouping. "
                   "Order time series chronologically. Never drop an explicitly requested filter. "
                   "Historical examples illustrate methods. Never reuse their values, dates or product IDs. Use [] for all products or all regions. Use revenue by month for a general quarterly report.")
         message = {"today": today.isoformat(), "previous": previous.wire() if previous else None,

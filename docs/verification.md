@@ -26,7 +26,7 @@ From the repository root, run `python -m unittest discover -s tests -v`. The sui
 
 ## Credentialed acceptance run
 
-The local test environment had no Gemini key or BigQuery ADC. After applying the live setup from the README:
+A credentialed setup check verified Gemini planning, a successful BigQuery connection query, the four table schemas and a dry run of the generated comparison SQL. To reproduce these checks and validate a full CLI session after installing the entitlement file:
 
 1. Run a scoped, dated question against a sufficiently large authorized assortment. Require a live BigQuery job ID and a trace with Gemini planning and no parser fallback.
 2. Independently execute the reference query below in the same project for the approved IDs and dates. Supply named parameters through the BigQuery client or replace them with the exact reviewer-controlled values in the console. Reconcile revenue to one cent and verify cohort eligibility.
