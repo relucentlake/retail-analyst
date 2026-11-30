@@ -41,11 +41,9 @@ For “why,” the prototype reports descriptive differences in price and units.
 
 ### Framework experience
 
-I developed an enterprise RAG system that combined BM25 with dense retrieval, fine-tuned multilingual embeddings and a cross-encoder reranker. Search respected document access controls across several sources. Query rewriting, context optimization and citation validation helped improve retrieval recall by 27 percentage points and user resolution by 23 percentage points. That experience informs the Golden Bucket design here. An example must be eligible before ranking, and its historical figures cannot serve as evidence for today's answer.
+**LangGraph.** I used a typed `StateGraph` and conditional routing to separate intent handling, plan validation, warehouse execution and report operations. The query path permits one recovery attempt. For report deletion, I used `interrupt()` and an in-memory checkpointer to pause after the preview and resume with the user's confirmation. I tested that a confirmed deletion generates one preview and commits exactly once. My prior work on ReAct tool routing informed the division into nodes.
 
-For a multilingual voice agent, I used ReAct orchestration, hierarchical tool routing and conversation state tracking. The agent achieved 85% task success and nearly tripled automated call resolution. In this assignment I chose LangGraph to make tool decisions inspectable. A follow-up carries the accepted plan, a query can take one recovery edge, and a deletion pauses for the executive before the commit step. Click exposes those paths through the terminal.
-
-I also built an evaluation platform with a human-calibrated LLM judge, reproducible regression suites and drift detection. For this assistant I use direct SQL as the numerical oracle and deterministic tests for permissions and deletion. Analyst judgment belongs in the held-out evaluation of interpretation and report usefulness. The impact figures above come from my earlier projects.
+**Click.** I used Click for the interactive prompt and typed command-line options for demo and live mode, fixture identity and state storage. Click's `CliRunner` lets me exercise analysis and report saving through the same entry point reviewers use. I use Python's `unittest` for the graph's recovery and confirmation paths, with independent SQL queries to verify the reported figures.
 
 ## Hybrid intelligence and the learning loop
 
