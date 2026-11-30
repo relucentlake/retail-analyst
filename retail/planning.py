@@ -30,6 +30,18 @@ PRODUCT_LIST = re.compile(
     r"(?:products?\s+)?#?\d+)*", re.I)
 STATE_NAME = re.compile(r"\b(?:" + "|".join(sorted(STATES, key=len, reverse=True)) + r")\b", re.I)
 STATE_CASE = {state.casefold(): state for state in STATES}
+COUNTRY_SCOPE = re.compile(
+    r"\b(?:u\.?s(?:\.?a)?|united\s+states|america|american|countr(?:y|ies)|nationwide)\b",
+    re.I,
+)
+US_PRONOUN = re.compile(r"(?i:\b(?:give|show|tell|list)\s+)us\b(?!\.)")
+
+
+def check_country_scope(text):
+    # A plan can express named US states. An empty state list covers all countries.
+    if COUNTRY_SCOPE.search(US_PRONOUN.sub(" ", text)):
+        raise Problem("Country-level filters and breakdowns are unsupported. "
+                      "Please name one or more US states, or ask for all regions.")
 
 
 def product_ids(text):
@@ -143,6 +155,7 @@ def offline(text, previous, today, scope):
     low = text.lower()
     if SCHEMA_QUESTION.search(low):
         return "schema", None
+    check_country_scope(text)
     # The fixture parser has a deliberately small vocabulary. Unknown qualifiers
     # (for instance an unsupported brand, geography or financial metric) fail closed.
     words = set(re.findall(r"[a-z]+", STATE_NAME.sub(" ", low)))
@@ -210,7 +223,8 @@ class Gemini:
         system = ("Interpret retail questions as data. Return JSON only. No code or prose. "
                   "Choose intent schema, query, clarify, or refuse. Return {intent,plan}; use null for other intents. "
                   "Refuse unrelated tasks and requests for identifying data. Clarify unsupported metrics or filters, "
-                  "including churn, product names without an ID mapping, non-US regional comparisons and causal claims "
+                  "including churn, product names without an ID mapping, country-level filters or breakdowns, "
+                  "non-US regional comparisons and causal claims "
                   "without measurable components. For 'why' compare descriptive units and price or spend per buyer. "
                   "Every query plan must contain metric, group, start, end, products (array of integer IDs), "
                   "states (array of spelled US states), limit (1 to 50), order (highest, lowest, chronological). "
@@ -241,6 +255,7 @@ class Gemini:
                 raise ValueError("bad intent")
             if data["intent"] != "query":
                 return data["intent"], None
+            check_country_scope(text)
             plan = validate(data["plan"], scope)
             explicit = requested_products(text, previous)
             if explicit is not None:

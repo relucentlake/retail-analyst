@@ -21,9 +21,10 @@ class Problem(Exception):
     """Safe, fixed user-facing message."""
 
 class BackendError(Exception):
-    def __init__(self, kind):
+    def __init__(self, kind, *, clarification: Problem | None = None):
         super().__init__(kind)
         self.kind = kind
+        self.clarification = clarification
 
 @dataclass(frozen=True)
 class Plan:

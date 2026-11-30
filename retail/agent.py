@@ -103,6 +103,8 @@ class Agent:
         except BackendError as exc:
             self.event("provider_error", reason=exc.kind, job=getattr(exc,"job",None))
             answer, outcome = ERRORS[exc.kind], exc.kind
+            if exc.clarification is not None:
+                answer += f" {exc.clarification}"
         except Exception as exc:
             # No provider, database or exception text crosses this boundary.
             answer, outcome = "This turn could not finish. The session is available for another request.", "internal_error"
@@ -242,7 +244,7 @@ class Agent:
             try:
                 intent, plan = offline(*args)
             except Problem as clarification:
-                raise Problem(f"{ERRORS[exc.kind]} {clarification}") from exc
+                raise BackendError(exc.kind, clarification=clarification) from exc
             return intent, plan, ["Gemini was unavailable or returned an invalid response. Used the local parser with the live warehouse."]
 
     def plan_query(self, state: TurnState) -> Command[Literal["query", "__end__"]]:

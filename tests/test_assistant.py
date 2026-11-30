@@ -116,6 +116,19 @@ class FixtureTest(unittest.TestCase):
             _, plan = offline("revenue in " + region + " in Q1 2025", None, DAY, SCOPE)
             self.assertEqual(plan.states, expected)
 
+    def test_country_scope_clarifies_before_querying(self):
+        with patch.object(self.wh, "run") as query:
+            for question in ("revenue in US in Q1 2025", "revenue in the U.S. in Q1 2025",
+                             "USA revenue in Q1 2025", "revenue for the United States in Q1 2025",
+                             "revenue by country in Q1 2025", "revenue in Canada in Q1 2025"):
+                with self.subTest(question=question):
+                    answer = self.a.turn(question)
+                    self.assertIn("Please", answer)
+                    if "Canada" not in question:
+                        self.assertIn("Country-level filters", answer)
+            query.assert_not_called()
+        self.assertIn("$1,652.00", self.a.turn("Show us revenue in Q1 2025"))
+
     def test_gemini_must_match_explicit_product_set(self):
         self.a.planner = Gemini("dummy", "gemini-test")
         for text, ids, allowed in [
@@ -258,6 +271,27 @@ class FixtureTest(unittest.TestCase):
         events = [json.loads(x) for x in (self.path/"trace.jsonl").read_text().splitlines()]
         self.assertTrue(any(e.get("stage")=="planner_fallback" for e in events))
         self.assertNotIn("esoteric",str(events))
+
+    def test_unavailable_model_and_failed_fallback_keep_technical_outcome(self):
+        self.a.planner = Gemini("dummy", "gemini-test")
+        question = "revenue in US in Q1 2025"
+        with patch.object(self.a.planner, "plan", side_effect=BackendError("model_unavailable")), \
+             patch.object(self.wh, "run") as query:
+            answer = self.a.turn(question)
+            query.assert_not_called()
+        self.assertIn("Gemini is unavailable", answer)
+        self.assertIn("Please name one or more US states", answer)
+        self.assertIn(f"Reference {self.a.trace[:12]}.", answer)
+        self.assertNotIn(question, answer)
+
+        log = (self.path / "trace.jsonl").read_text()
+        self.assertNotIn(question, log)
+        events = {event["stage"]: event for event in map(json.loads, log.splitlines())}
+        self.assertEqual(events["planner_fallback"]["reason"], "model_unavailable")
+        self.assertEqual(events["provider_error"]["reason"], "model_unavailable")
+        self.assertEqual(events["finished"]["outcome"], "model_unavailable")
+        self.assertEqual(events["finished"]["trace"], self.a.trace)
+
     def test_gemini_wire_and_validation(self):
         g = Gemini("dummy","gemini-test")
         def reply(plan):
@@ -269,6 +303,9 @@ class FixtureTest(unittest.TestCase):
             self.assertIn("approved_method_notes",body["contents"][0]["parts"][0]["text"])
         with patch("retail.planning.urlopen",return_value=reply(BASE.wire()|{"products":[201]})):
             with self.assertRaises(Problem): g.plan("revenue",None,DAY,SCOPE)
+        with patch("retail.planning.urlopen", return_value=reply(BASE.wire())):
+            with self.assertRaisesRegex(Problem, "Country-level filters"):
+                g.plan("revenue in US in Q1 2025", None, DAY, SCOPE)
         with patch("retail.planning.urlopen",return_value=io.BytesIO(b"{}")):
             with self.assertRaises(BackendError): g.plan("revenue",None,DAY,SCOPE)
     def test_cli_entry_points(self):
