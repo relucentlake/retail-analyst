@@ -1,0 +1,9 @@
+#!/bin/sh
+# One fixed synthetic CLI per browser connection. ttyd accepts no URL arguments.
+set -eu
+umask 077
+session_dir=$(mktemp -d)
+trap 'rm -rf -- "$session_dir"' EXIT
+trap 'exit 0' HUP TERM INT
+printf '%s\n' 'Retail Analyst · reviewer demo' 'Try: Compare revenue for products 101 and 102 in Q1 2025' 'Then: Which months explain the gap?' 'Reports belong to this connection and expire when it closes.' ''
+timeout --foreground --kill-after=5s 30m "$1" -m retail --mode demo --state-dir "$session_dir"

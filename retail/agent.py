@@ -161,6 +161,7 @@ class Agent:
             answer = "Authorized product IDs: " + ", ".join(map(str, self.scope))
             return Command(update={"answer": answer}, goto=END)
         if PRIVATE.search(text) or FORBIDDEN.search(text):
+            self.result = None
             self.event("policy_denied")
             raise Problem(REFUSE)
         if re.match(r"(delete|remove)\b", cmd):
@@ -173,8 +174,10 @@ class Agent:
         ):
             return Command(update={"answer": self.report_content()[1]}, goto=END)
         if set(product_ids(text)) - set(self.scope):
+            self.result = None
             raise Problem("The requested product selection is outside your permitted assortment.")
         if re.search(r"\bchurn\b", cmd):
+            self.result = None
             raise Problem("Churn needs an inactivity window and an eligible customer cohort. This prototype supports active buyers and spend per buyer.")
         return Command(goto="plan_query")
 
@@ -228,26 +231,32 @@ class Agent:
         self.event("delete_committed")
         return {"answer": answer}
 
-    def plan_query(self, state: TurnState) -> Command[Literal["query", "__end__"]]:
-        text = state["text"]
-        self.result = None
-        self.event("planning", provider="gemini" if self.planner else "fixture",
-                   method_ids=[item["id"] for item in retrieve(text)])
-        notes = []
+    def interpret(self, text):
+        args = (text, self.plan, self.today, self.scope)
+        if self.planner is None:
+            return (*offline(*args), [])
         try:
-            if self.planner:
-                intent, plan = self.planner.plan(text, self.plan, self.today, self.scope)
-            else:
-                intent, plan = offline(text, self.plan, self.today, self.scope)
+            return (*self.planner.plan(*args), [])
         except BackendError as exc:
             self.event("planner_fallback", reason=exc.kind)
             try:
-                intent, plan = offline(text, self.plan, self.today, self.scope)
-            except Problem:
-                raise exc
-            notes.append("Gemini was unavailable or returned an invalid response. Used the local parser with the live warehouse.")
+                intent, plan = offline(*args)
+            except Problem as clarification:
+                raise Problem(f"{ERRORS[exc.kind]} {clarification}") from exc
+            return intent, plan, ["Gemini was unavailable or returned an invalid response. Used the local parser with the live warehouse."]
+
+    def plan_query(self, state: TurnState) -> Command[Literal["query", "__end__"]]:
+        text = state["text"]
+        self.event("planning", provider="gemini" if self.planner else "fixture",
+                   method_ids=[item["id"] for item in retrieve(text)])
+        try:
+            intent, plan, notes = self.interpret(text)
+        except Exception:
+            self.result = None
+            raise
         if intent == "schema":
             return Command(update={"answer": SCHEMA}, goto=END)
+        self.result = None
         if intent == "clarify":
             raise Problem("Please specify a supported metric, product IDs or US states, and a time period.")
         if intent != "query" or not isinstance(plan, Plan):
@@ -283,10 +292,11 @@ class Agent:
         if not rows:
             return {"answer": "No reportable data for that selection. Check the period or choose a broader product group."}
         plan = Plan(**state["effective"])
-        self.result = (plan, rows[:plan.limit], len(rows) > plan.limit)
-        self.result_notes = tuple(state["notes"])
+        result = (plan, rows[:plan.limit], len(rows) > plan.limit)
         report = bool(re.search(r"\b(report|action items|recommendations)\b", state["command"]))
-        answer = render(*self.result, report=report)[1]
+        answer = render(*result, report=report)[1]
+        self.result = result
+        self.result_notes = tuple(state["notes"])
         return {"answer": "\n".join([*self.result_notes, answer])}
 
     def report_content(self):

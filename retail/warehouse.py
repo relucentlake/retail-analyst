@@ -65,6 +65,7 @@ def compile_query(plan, scope, dialect, alternate=False):
             grouped += " GROUP BY " + ", ".join(by)
         grouped += " HAVING COUNT(DISTINCT buyer) >= 3"
     sort = {"spend_per_buyer": "revenue * 1.0 / buyers",
+            "revenue_per_order": "revenue * 1.0 / orders",
             "price_per_unit": "revenue * 1.0 / units"}.get(plan.metric, plan.metric)
     order = [] if plan.order == "chronological" and "month" in dim_names else [
         sort + (" ASC" if plan.order == "lowest" else " DESC")]

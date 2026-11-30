@@ -1,17 +1,17 @@
 """Validated analysis vocabulary. No part of a prompt becomes SQL text."""
 from dataclasses import asdict, dataclass
-from datetime import date, timedelta
+from datetime import date
 import math
 import re
 
-METRICS = ("revenue", "orders", "units", "buyers", "spend_per_buyer", "price_per_unit")
+METRICS = ("revenue", "orders", "units", "buyers", "spend_per_buyer", "price_per_unit", "revenue_per_order")
 GROUPS = ("total", "month", "product", "state", "month_product", "month_state", "customer_rank")
 STATES = tuple("""Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|District of Columbia|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming""".split("|"))
 LABELS = dict(revenue="Completed sales (USD)", orders="Orders", units="Units",
               buyers="Buyers", spend_per_buyer="Spend per buyer (USD)",
-              price_per_unit="Average unit price (USD)")
-MONEY = {"revenue", "spend_per_buyer", "price_per_unit"}
-SCHEMA = ("I can analyze completed item sales, order counts, units, buyers, spend per buyer and average unit price. "
+              price_per_unit="Average unit price (USD)", revenue_per_order="Revenue per order (USD)")
+MONEY = {"revenue", "spend_per_buyer", "price_per_unit", "revenue_per_order"}
+SCHEMA = ("I can analyze completed item sales, order counts, units, buyers, spend per buyer, revenue per order and average unit price. "
           "Order items supply prices and dates, orders identify purchases, products define your assortment, "
           "and users supply US state for regional comparisons. Ask for totals, trends, product comparisons "
           "or anonymous customer spending ranks. Only approved aggregate fields are displayed.")
@@ -72,13 +72,10 @@ def last_quarter(today):
     end = date(today.year, (today.month-1)//3*3+1, 1)
     return month_shift(end, -3), end
 
-def utc_range(today):
-    return (today.replace(day=1), today + timedelta(days=1))
-
 def metric_value(row, metric):
     revenue, units, buyers, orders = (row[k] for k in ("revenue", "units", "buyers", "orders"))
     return {"revenue": revenue, "units": units, "buyers": buyers, "orders": orders,
-            "spend_per_buyer": revenue/buyers, "price_per_unit": revenue/units}[metric]
+            "spend_per_buyer": revenue/buyers, "revenue_per_order": revenue/orders, "price_per_unit": revenue/units}[metric]
 
 def checked_rows(raw, plan, scope):
     # Strict output contract even if a provider or future query template misbehaves.

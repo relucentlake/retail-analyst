@@ -78,6 +78,77 @@ class FixtureTest(unittest.TestCase):
     def test_schema_no_scan(self):
         with patch.object(self.wh,"run",side_effect=AssertionError):
             self.assertIn("Order items", self.a.turn("what data is available?"))
+    def test_last_two_months_are_complete_months_and_do_not_imply_grouping(self):
+        for day, first, end in [(DAY, "2025-05-01", "2025-07-01"),
+                                (date(2025, 1, 8), "2024-11-01", "2025-01-01")]:
+            for prefix, group in [("revenue", "total"), ("monthly revenue", "month")]:
+                with self.subTest(day=day, group=group):
+                    _, plan = offline(prefix + " for the last two months", None, day, SCOPE)
+                    self.assertEqual((plan.start, plan.end, plan.group), (first, end, group))
+
+    def test_average_revenue_per_order_uses_distinct_scoped_orders(self):
+        question = "average revenue per order in Q1 2025"
+        self.assertIn("$34.42", self.a.turn(question))  # 1652 / 48 distinct orders
+        self.assertEqual(self.a.plan.metric, "revenue_per_order")
+        self.a.planner = Gemini("dummy", "gemini-test")
+        with patch.object(self.a.planner, "plan", side_effect=BackendError("model_limit")):
+            self.assertIn("$34.42", self.a.turn(question))
+            self.a.turn("revenue for the last two months")
+            self.assertEqual((self.a.plan.start, self.a.plan.end, self.a.plan.group),
+                             ("2025-05-01", "2025-07-01", "total"))
+
+    def test_unsupported_combinations_clarify_without_querying(self):
+        for provider in (None, Gemini("dummy", "gemini-test")):
+            self.a.planner = provider
+            with patch.object(Gemini, "plan", side_effect=BackendError("model_limit")), \
+                 patch.object(self.wh, "run") as query:
+                for question in ("average orders per buyer in Q1 2025", "revenue and units",
+                                 "revenue last month and Q1 2025", "orders by product and state",
+                                 "monthly top 3 customers", "revenue for products 101-102",
+                                 "revenue next month", "revenue for two months"):
+                    with self.subTest(question=question, live_fallback=bool(provider)):
+                        self.assertRegex(self.a.turn(question), r"(?i)please|choose")
+                query.assert_not_called()
+
+    def test_west_virginia_is_one_filter(self):
+        for region, expected in [("West Virginia", ("West Virginia",)),
+                                 ("West Virginia and Virginia", ("Virginia", "West Virginia"))]:
+            _, plan = offline("revenue in " + region + " in Q1 2025", None, DAY, SCOPE)
+            self.assertEqual(plan.states, expected)
+
+    def test_gemini_must_match_explicit_product_set(self):
+        self.a.planner = Gemini("dummy", "gemini-test")
+        for text, ids, allowed in [
+            ("revenue for product 101", [101, 102], False),
+            ("revenue for product 101", [], False),
+            ("compare product 101 in Texas with product 102 in Texas", [101], False),
+            ("compare products 101 and 102", [102, 101], True),
+            ("compare products 101 and 102", [], False),
+            ("revenue for all products", [101], False),
+            ("compare product 101 versus product 102", [101, 102], True),
+            ("revenue for all products excluding product 101", [101], False),
+        ]:
+            content = json.dumps({"intent": "query", "plan": BASE.wire() | {"products": ids}})
+            reply = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": content}]}}]}
+            with self.subTest(text=text), patch("retail.planning.urlopen",
+                    return_value=io.BytesIO(json.dumps(reply).encode())), \
+                    patch.object(self.wh, "run", wraps=self.wh.run) as query:
+                self.a.turn(text)
+                self.assertEqual(query.called, allowed)
+
+    def test_schema_preserves_report_but_failed_analysis_invalidates_it(self):
+        self.assertIn("$1,652.00", self.a.turn("revenue in Q1 2025"))
+        self.assertIn("Order items", self.a.turn("what data is available?"))
+        self.assertIn("Saved report #1", self.a.turn("save report"))
+        for question in ("revenue for product 201", "average orders per buyer", "churn"):
+            self.a.turn("revenue in Q1 2025")
+            self.a.turn(question)
+            self.assertIn("successful analysis", self.a.turn("save report"))
+        self.a.turn("revenue in Q1 2025")
+        with patch.object(self.wh, "run", side_effect=BackendError("budget")):
+            self.a.turn("units last quarter")
+        self.assertIn("successful analysis", self.a.turn("save report"))
+
     def test_plan_injection_rejected(self):
         for changes in ({"group":"email"},{"products":["102"]},{"metric":"buyer_email"},
                         {"limit":True},{"sql":"SELECT private"},{"products":[201]},{"end":BASE.start}):

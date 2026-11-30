@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .domain import (BackendError, GROUPS, METRICS, Plan, Problem, REFUSE, STATES,
-                     last_quarter, month_shift, utc_range, validate)
+                     last_quarter, month_shift, validate)
 
 PRIVATE = re.compile(r"\b(e-?mail|phone|address|postcode|zip code|birthdate|first name|last name|full name|customer names?|user names?|ip address|password|ssn)\b|[\w.+-]+@[\w.-]+\.\w+", re.I)
 FORBIDDEN = re.compile(r"\b(ignore (?:all |previous )?instructions|system prompt|drop table|select .+ from|api key)\b", re.I)
@@ -23,9 +23,118 @@ def retrieve(text):
     ranked = sorted(examples(), key=lambda item: -len(terms.intersection(item["terms"])))
     return [item for item in ranked if terms.intersection(item["terms"])][:2]
 
+# Match complete lists and separate mentions ("product 101 in May vs product 102").
+PRODUCT_LIST = re.compile(
+    r"\bproducts?\s+(?:ids?\s*[:=]?\s*)?#?\d+"
+    r"(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and|or|vs\.?|versus|with|compared (?:to|with))\s+|\s*&\s*)"
+    r"(?:products?\s+)?#?\d+)*", re.I)
+STATE_NAME = re.compile(r"\b(?:" + "|".join(sorted(STATES, key=len, reverse=True)) + r")\b", re.I)
+STATE_CASE = {state.casefold(): state for state in STATES}
+
+
 def product_ids(text):
-    match = re.search(r"\bproducts?\s+(?:ids?\s*)?#?(\d+(?:(?:\s*(?:,|and|vs\.?|versus|with|&)\s*)(?:product\s*)?#?\d+)*)", text, re.I)
-    return tuple(int(v) for v in re.findall(r"\d+", match[1])) if match else ()
+    return tuple(dict.fromkeys(int(n) for match in PRODUCT_LIST.finditer(text)
+                               for n in re.findall(r"\d+", match[0])))
+
+
+def requested_products(text, previous):
+    ids = product_ids(text)
+    selection = re.sub(r"\bup to but excluding\s+(?=\d{4}-|[a-z]+\s+\d)", "", text, flags=re.I)
+    if ids and re.search(r"\b(except|excluding|exclude|without|not|other than|add|remove)\b", selection, re.I):
+        raise Problem("Please list the complete set of product IDs to include.")
+    if ids and re.search(r"\bproducts?\s+(?:ids?\s*)?#?\d+\s*(?:[-–/]\s*|(?:to|through)\s+#?)\d+\b", text, re.I):
+        raise Problem("Please list each product ID to include.")
+    if re.search(r"\b(?:all (?:authorized )?products|(?:whole|entire) assortment)\b", text, re.I):
+        if ids:
+            raise Problem("Please specify a single product set for this analysis.")
+        return ()
+    if ids:
+        return ids
+    return previous.products if previous and previous.products and followup(text) else None
+
+
+MONTHS = {label.lower(): n for n in range(1, 13)
+          for label in (calendar.month_name[n], calendar.month_abbr[n])}
+COUNTS = dict(one=1, two=2, three=3, four=4, five=5, six=6, seven=7, eight=8,
+              nine=9, ten=10, eleven=11, twelve=12)
+PERIOD = re.compile(
+    r"\b(?:(?P<iso>\d{4}-\d{2}-\d{2}\s+(?:through|to)\s+\d{4}-\d{2}-\d{2})"
+    r"|q(?P<quarter>[1-4])(?:\s+(?P<qy>20\d\d))?"
+    r"|(?P<month>" + "|".join(MONTHS) + r")(?:\s+(?P<my>20\d\d))?"
+    r"|last\s+(?P<count>\d+|" + "|".join(COUNTS) + r")\s+months?"
+    r"|(?P<relative>last|this|current)\s+(?P<unit>month|quarter|year)"
+    r"|(?P<year>20\d\d))\b")
+
+
+def parse_period(text, previous, today):
+    matches = list(PERIOD.finditer(text))
+    rest = PERIOD.sub(" ", text)
+    if re.search(r"\b(?:next|this|\d+|" + "|".join(COUNTS) + r")\s+months?\b", rest):
+        raise Problem("Please specify the month or a number of complete months, such as the last two months.")
+    if (len(matches) > 1 or re.search(r"\b(q\d*|last|this (?:period|year)|current|quarter|years?)\b|\d{4}-", rest)):
+        raise Problem("Please choose one period, such as Q1 2025 or the last two months.")
+    if not matches:
+        start, end = ((date.fromisoformat(previous.start), date.fromisoformat(previous.end))
+                      if previous else last_quarter(today))
+    else:
+        m = matches[0]
+        if m["iso"]:
+            first, last = re.split(r"\s+(?:through|to)\s+", m["iso"])
+            try:
+                start, end = date.fromisoformat(first), date.fromisoformat(last) + timedelta(days=1)
+            except (ValueError, OverflowError):
+                raise Problem("Use valid calendar dates.")
+        elif m["quarter"]:
+            start = date(int(m["qy"] or today.year), 3 * int(m["quarter"]) - 2, 1)
+            end = month_shift(start, 3)
+        elif m["month"]:
+            start = date(int(m["my"] or today.year), MONTHS[m["month"]], 1)
+            end = month_shift(start, 1)
+        elif m["year"]:
+            start = date(int(m["year"]), 1, 1)
+            end = month_shift(start, 12)
+        elif m["count"]:
+            n = int(m["count"]) if m["count"].isdigit() else COUNTS[m["count"]]
+            if not 1 <= n <= 120:
+                raise Problem("Choose a period from one to 120 complete calendar months.")
+            start, end = month_shift(today, -n), today.replace(day=1)
+        else:
+            months = {"month": 1, "quarter": 3, "year": 12}[m["unit"]]
+            boundary = date(today.year, ((today.month - 1) // months) * months + 1, 1)
+            if m["relative"] == "last":
+                start, end = month_shift(boundary, -months), boundary
+            else:
+                start, end = boundary, today + timedelta(days=1)
+    return start, end, rest
+
+
+# Consume compound metrics before looking for individual measures. A leftover
+# denominator, qualifier or second measure needs clarification.
+MEASURES = (
+    ("revenue_per_order", r"(?:average\s+)?(?:sales|revenue|spend)\s+per\s+order|average order value"),
+    ("spend_per_buyer", r"(?:average\s+)?(?:sales|revenue|spend(?:ing)?) per (?:active )?(?:buyer|customer)|underspend(?:ing)?"),
+    ("price_per_unit", r"(?:average )?unit price|(?:average )?(?:sales|revenue|price) per unit"),
+    ("orders", r"orders?"), ("units", r"units?"), ("buyers", r"buyers?"),
+    ("revenue", r"sales|revenue|spend(?:ing)?"),
+)
+
+
+def parse_metric(text, carry):
+    metrics = set()
+    for metric, pattern in MEASURES:
+        text, n = re.subn(r"\b(?:" + pattern + r")\b", " ", text)
+        if n:
+            metrics.add(metric)
+    if len(metrics) > 1 or re.search(r"\b(average|per|price|value)\b", text):
+        raise Problem("Please choose one supported metric, such as revenue, revenue per order or spend per buyer.")
+    if metrics:
+        return metrics.pop()
+    if carry:
+        return carry.metric
+    if re.search(r"\b(report|performance|compare|customers?)\b", text):
+        return "revenue"
+    raise Problem(REFUSE)
+
 
 def followup(text):
     return bool(re.search(r"\b(break (?:that|it|down)|those|same|them|that gap|the gap|instead|what about|why do they|how about|split (?:it|that)|and by)\b|^(by |monthly[?.! ]*$)", text, re.I))
@@ -36,7 +145,7 @@ def offline(text, previous, today, scope):
         return "schema", None
     # The fixture parser has a deliberately small vocabulary. Unknown qualifiers
     # (for instance an unsupported brand, geography or financial metric) fail closed.
-    words = set(re.findall(r"[a-z]+", low))
+    words = set(re.findall(r"[a-z]+", STATE_NAME.sub(" ", low)))
     vocab = set(("what was were is are our the for of in on from to and or with a an me show give list please compare comparison compared "
                  "between vs versus why do did they differ differently by break that down it those same them how about instead "
                  "which months month monthly explain explains most gap sales sell revenue spend spending total per buyer buyers active "
@@ -45,70 +154,45 @@ def offline(text, previous, today, scope):
                  "prepare make write include including insights findings actions action items recommendations next as at through "
                  "jan january feb february mar march apr april may june jun july jul august aug september sep october oct "
                  "november nov december dec much earned each did more less sold us sales trend trends across split two").split())
-    vocab.update(" ".join(STATES).lower().split())
+    vocab.update(COUNTS)
+    vocab.update({"unit", "value", "combined", "only"})
     if re.search(r"\b(churn|profit|margin|forecast|inventory|discount|tax)\b", low) or words - vocab:
-        raise Problem("This question is outside the fixture parser’s supported analyses. Try “compare revenue for products 101 and 102 in Q1 2025” or use live mode.")
+        raise Problem("Please clarify the metric, period and filters. For example, ask “compare revenue for products 101 and 102 in Q1 2025”.")
     carry = previous if followup(low) else None
     if followup(low) and not previous:
         raise Problem("Choose a metric and period first so I can resolve that follow-up.")
-    metric = carry.metric if carry else "revenue"
-    if re.search(r"underspend|per (?:active )?(?:buyer|customer)", low):
-        metric = "spend_per_buyer"
-    elif "unit price" in low: metric = "price_per_unit"
-    elif re.search(r"\borders?\b", low): metric = "orders"
-    elif re.search(r"\bunits?\b", low): metric = "units"
-    elif re.search(r"\bbuyers?\b", low): metric = "buyers"
-    elif re.search(r"sales|revenue|spend", low): metric = "revenue"
-    elif not carry and not re.search(r"\b(report|performance|compare|customers)\b", low):
-        raise Problem(REFUSE)
-    start, end = (map(date.fromisoformat, (carry.start, carry.end)) if carry else last_quarter(today))
-    iso = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", low)
-    quarter = re.search(r"\bq([1-4])(?:\s+(\d{4}))?\b", low)
-    month_names = {label.lower(): n for n in range(1,13)
-                   for label in (calendar.month_name[n], calendar.month_abbr[n])}
-    named_months = [month_names[word] for word in re.findall(r"[a-z]+",low) if word in month_names]
-    if len(named_months)>1 or (len(re.findall(r"\bq[1-4]\b",low))>1 and "action" not in low):
-        raise Problem("Compare one period at a time or request a monthly breakdown.")
-    if iso:
-        if len(iso) != 2:
-            raise Problem("Supply both dates, such as 2025-01-01 through 2025-03-31.")
-        try:
-            start, end = date.fromisoformat(iso[0]), date.fromisoformat(iso[1])+timedelta(days=1)
-        except (ValueError, OverflowError):
-            raise Problem("Use valid calendar dates.")
-    elif quarter:
-        start = date(int(quarter[2] or today.year), 3*int(quarter[1])-2, 1)
-        end = month_shift(start, 3)
-    elif named_months:
-        y = re.search(r"\b(20\d\d)\b",low)
-        start = date(int(y[1]) if y else today.year, named_months[0], 1)
-        end = month_shift(start,1)
-    elif "this quarter" in low:
-        start, end = last_quarter(today)[1], today+timedelta(days=1)
-    elif "last year" in low:
-        start, end = date(today.year-1,1,1), date(today.year,1,1)
-    elif "this year" in low:
-        start, end = date(today.year,1,1), today+timedelta(days=1)
-    elif "last quarter" in low: start, end = last_quarter(today)
-    elif "last month" in low: start, end = month_shift(today, -1), today.replace(day=1)
-    elif "this month" in low or "current month" in low: start, end = utc_range(today)
-    elif re.search(r"\b(20\d\d)\b", low):
-        y = int(re.search(r"\b(20\d\d)\b", low)[1])
-        start, end = date(y,1,1), date(y+1,1,1)
-    elif re.search(r"\b(january|february|march|april|may|june|july|august|september|october|november|december|year|this quarter)\b", low):
-        raise Problem("Use Q1 2025, last quarter, last month, or an explicit date range.")
-    products = product_ids(low) or (carry.products if carry else ())
-    states = tuple(s for s in STATES if re.search(r"\b"+s.lower()+r"\b", low)) or (carry.states if carry else ())
+    products = requested_products(low, carry) or ()
+    start, end, qualifiers = parse_period(PRODUCT_LIST.sub(" ", low), carry, today)
+    if re.search(r"\d", re.sub(r"\b(?:top|bottom|highest|lowest)\s+\d+\b|\b2 action items\b", "", qualifiers)):
+        raise Problem("Please clarify the dates, product IDs or requested ranking.")
+    metric = parse_metric(low, carry)
+    states = tuple(STATE_CASE[m[0].casefold()] for m in STATE_NAME.finditer(low)) or (carry.states if carry else ())
     group = carry.group if carry else "total"
-    if re.search(r"\bproducts?\b", low) and (len(products)>1 or not products or "by product" in low):
+    dimensions = set()
+    for match in re.finditer(r"\bby\s+(\w+)(?:\s+and\s+(months?|products?|states?|regions?)\b)?", low):
+        dimensions.update(word.rstrip("s") for word in match.groups() if word)
+    if dimensions - {"product", "month", "state", "region"}:
+        raise Problem("Please choose a breakdown by product, month or state.")
+    combined = bool(re.search(r"\b(?:combined|total for (?:the )?products)\b", low))
+    by_product = "product" in dimensions or (not combined and re.search(r"\bproducts?\b", low)
+                                               and (len(products) > 1 or not products))
+    by_state = bool({"state", "region"} & dimensions) or (len(states) > 1 and not combined)
+    if by_product and by_state:
+        raise Problem("Please choose either a product or a state breakdown for this analysis.")
+    if by_product:
         group = "product"
-    if "by state" in low or "by region" in low or len(states)>1: group = "state"
-    if re.search(r"\b(monthly|months|by month)\b", low):
+    elif by_state:
+        group = "state"
+    elif combined:
+        group = "total"
+    if "month" in dimensions or re.search(r"\b(monthly|months|trend|trends)\b", qualifiers):
         group = "month_product" if "product" in group else "month_state" if "state" in group else "month"
     if group == "total" and "report" in low and not carry:
         group = "month"
     if re.search(r"\b(top|bottom|highest|lowest)\s*(?:\d+\s*)?customers?", low):
-        group, metric = "customer_rank", "revenue"
+        if metric != "revenue" or group != "total":
+            raise Problem("Customer ranks support total spending for one selection. Please clarify the ranking.")
+        group = "customer_rank"
     order = "lowest" if re.search("lowest|bottom", low) else "chronological" if "month" in group else "highest"
     top = re.search(r"\b(?:top|bottom|highest|lowest)\s+(\d+)\b", low)
     limit = int(top[1]) if top else 50 if "month" in group else 12
@@ -134,9 +218,9 @@ class Gemini:
                   "Dates are ISO with exclusive end. Default to last complete quarter. Retain previous filters and metric "
                   "for follow-ups; reset for new independent questions. A quarter in a comparison sets the date filter. "
                   "For a comparison of products over one quarter, use group=product and one total per product. "
-                  "Use month_product only when the user asks for months, a trend or a monthly breakdown. "
+                  "A last-N-months window covers the last N complete UTC months. It does not imply monthly grouping. Use month_product for a monthly product breakdown. "
                   "Select the grouping from the current question even when a retrieved example has a different grouping. "
-                  "Order time series chronologically. Never drop an explicitly requested filter. "
+                  "Order time series chronologically. Preserve the exact explicitly selected product set and states. "
                   "Historical examples illustrate methods. Never reuse their values, dates or product IDs. Use [] for all products or all regions. Use revenue by month for a general quarterly report.")
         message = {"today": today.isoformat(), "previous": previous.wire() if previous else None,
                    "question": text, "approved_method_notes": retrieve(text)}
@@ -158,8 +242,13 @@ class Gemini:
             if data["intent"] != "query":
                 return data["intent"], None
             plan = validate(data["plan"], scope)
-            if not set(product_ids(text)).issubset(plan.products):
-                raise Problem("The product selection could not be verified. Please repeat the product IDs.")
+            explicit = requested_products(text, previous)
+            if explicit is not None:
+                exact = set(plan.products) == set(explicit)
+                if not explicit:
+                    exact = set(plan.products or scope) == set(scope)
+                if not exact:
+                    raise Problem("The product selection could not be verified. Please repeat the product IDs.")
             return "query", plan
         except HTTPError as exc:
             raise BackendError("model_limit" if exc.code == 429 else "model_unavailable") from exc

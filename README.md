@@ -2,7 +2,9 @@
 
 A LangGraph-powered CLI for executives to ask retail questions, refine an analysis, and save a report with action items. Live mode uses Gemini and the four required tables in BigQuery’s public theLook eCommerce dataset. A synthetic offline mode makes the same query compiler, report renderer and safety controls reproducible without cloud credentials.
 
-**Start with the demo, then read the [architecture diagrams](docs/architecture.md), [technical design](docs/design.md), and [verification guide](docs/verification.md).**
+**[Open the hosted reviewer demo](https://56e63a1b12a1aaab0c.gradio.live)** in a browser. Type `average revenue per order in Q1 2025`, then `what data is available?` and `save report`. The terminal runs the actual LangGraph CLI on synthetic data. Each connection gets a fresh report library and lasts up to 30 minutes. The local host and relay must remain online. The relay link expires within a week. [Relay lifetime](https://gradio.app/main/guides/sharing-your-app)
+
+[Architecture diagrams](docs/architecture.md) · [Technical design](docs/design.md) · [Five-minute walkthrough](docs/verification.md#five-minute-reviewer-walkthrough)
 
 ## Run with Docker
 
@@ -135,4 +137,4 @@ The default `.retail-state/demo/` and `.retail-state/live/` directories hold sep
 | `tests/` | Executable functional, privacy, resilience and adapter checks |
 | `docs/` | Production architecture, design rationale, evaluation and walkthrough |
 
-**Verification status.** All 31 offline tests passed. A separate CLI process exercised comparison, follow-up, save, preview and confirmation. In a live graph integration run, Gemini planned the combined total for products 101 and 102 for 2024–2026. BigQuery returned $97.95 across four units and four buyers, matching independent SQL. The integration used a temporary report library and the previously authorized product IDs. The host CLI separately verifies its administrator-installed access file at startup and before each turn.
+**Verification.** All 37 offline tests passed. They cover the complete-month window, revenue per distinct order, fallback clarification, exact product selection, West Virginia filtering and saving after a schema question. On 29 November 2026 at 18:41 UTC, the live integration with `gemini-3.5-flash-lite` returned **$97.95** for products 101 and 102 over 2024–2026. BigQuery served the application result from cache. An independent uncached job reproduced the revenue, unit and buyer counts. A repeat on 30 November returned **$72.95**, again matching independent SQL. The original application trace was temporary. The job records, exact question, dependency versions, SQL and parameters are available in the [verification guide](docs/verification.md#credentialed-acceptance-run) and [anonymized job evidence](docs/evidence/live-jobs.json). The pilot intent and usability thresholds are proposed targets.

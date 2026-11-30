@@ -1,67 +1,95 @@
 # Production architecture
 
-The executive asks a question through an authenticated client. The planner proposes a metric, dates, filters and grouping. A separate service owns the warehouse credentials, checks the caller’s product rights, compiles SQL and releases only permitted aggregates. The report library has its own write path.
+The executive signs in through the company identity provider. The conversation API interprets the request, the query broker authorizes and executes the read, and the report library owns writes. Solid arrows show data or control flow. The Google Cloud services below describe the proposed production deployment.
 
 ```mermaid
 flowchart TB
-    exec["Executive · chat or CLI"] -->|"HTTPS · company SSO"| iap["Identity-Aware Proxy"]
-    iap -->|"signed identity"| app["Cloud Run · LangGraph conversation API"]
-    app -->|"read session, rights, style and memory"| pg[("Cloud SQL · PostgreSQL")]
-    app -->|"eligible example search"| index[("PostgreSQL · full-text + pgvector")]
-    app -->|"question, method examples, prior plan"| gem["Gemini · structured planning"]
-    gem -->|"typed plan"| app
-    app -->|"authenticated RPC · user + scope version + plan"| query["Cloud Run · query broker"]
-    query -->|"verify current product grants"| pg
-    query -->|"parameterized job · restricted identity"| views["BigQuery · authorized views"]
-    views --> raw[("orders · order_items · products · users")]
-    query -->|"validated aggregate evidence"| app
-    app -->|"save or preview / confirm"| lib["Cloud Run · report library"]
-    lib -->|"owner-bound transaction + audit outbox"| pg
-    app -->|"formatted evidence or preview"| exec
+    user["Executive · chat or CLI"] -->|company SSO| iap["Identity-Aware Proxy"]
+    iap -->|signed end-user assertion| app["Conversation API · Cloud Run / LangGraph"]
+    app -->|session, current grants, style| pg[("Cloud SQL · PostgreSQL")]
+    app -->|redacted question · RETRIEVAL_QUERY| emb["Vertex AI embeddings · gemini-embedding-001"]
+    emb -->|query vector · active index version| search["ACL-filtered vector search"]
+    app -->|lexical query and eligible corpus| hybrid["Hybrid ranking"]
+    search --> idx[("PostgreSQL · pgvector + full-text index")]
+    idx --> hybrid
+    hybrid -->|reviewed method examples| app
+    app -->|question, prior plan, approved methods| gem["Gemini planner"]
+    gem --> candidate["JSON candidate"]
+    candidate --> validate["Application validation · types, scope, explicit filters"]
+    validate --> typed["Typed plan"]
+    typed --> broker
 
-    analyst["Analyst review"] -->|"approve versioned trio"| bucket[("Cloud Storage · golden trios")]
-    bucket -->|"object event via Eventarc"| worker["Cloud Run · indexing worker"]
-    worker -->|"embed methods"| embed["Vertex AI · embeddings"]
-    worker -->|"upsert by trio ID and revision"| index
-    editor["Authorized tone editor"] -->|"preview / publish / roll back"| admin["Cloud Run · admin console"]
-    admin -->|"versioned presentation policy"| pg
-    app -.-> obs["OpenTelemetry · Cloud Trace / Logging / Monitoring"]
-    query -.-> obs
+    subgraph control["Trusted identity and query boundary"]
+        broker["Query broker · verify IAP assertion and API workload identity"]
+        broker -->|tenant + subject| grants["Current grant and revision check"]
+        grants --> pg
+        broker -->|verified subject| vault["Credential vault · matching end-user OAuth grant"]
+        vault -->|short-lived end-user token| broker
+    end
+    app -->|authenticated RPC + original signed assertion| broker
+    subgraph warehouse["BigQuery access boundary"]
+        job["Job principal = delegated end user"]
+        view["Authorized view · tenant and product grants keyed to SESSION_USER()"]
+        raw[("Private source tables + entitlement projection")]
+        job --> view
+        view --> raw
+    end
+    broker -->|parameterized job · user token| job
+    job -->|scoped aggregates| broker
+    broker -->|recheck revision and validate rows| app
+    app -->|save, preview or confirm| lib["Report library"]
+    lib -->|owned transaction + audit outbox| pg
+    app -->|answer, preview or receipt| user
+
+    analyst["Analyst review"] --> bucket[("Golden Bucket · approved trio revisions")]
+    bucket -->|Eventarc| worker["Indexing worker"]
+    worker -->|approved method · RETRIEVAL_DOCUMENT| emb
+    emb -->|document vector| worker
+    worker -->|trio ID, revision, ACL and index version| idx
+    editor["Tone editor"] --> admin["Admin console · preview, publish, roll back"]
+    admin --> pg
+    app -.-> obs["OpenTelemetry · Trace / Logging / Monitoring"]
+    broker -.-> obs
     lib -.-> obs
 ```
+
+The broker accepts the forwarded signed IAP assertion only on an authenticated call from the conversation service. Its workload identity can request the bound user credential and read policy. BigQuery sees the delegated user as the job principal. The authorized view joins the current warehouse principal to the tenant and product grants before aggregation. The broker checks the grant revision again before releasing rows. The [design](design.md#authorization-and-pii) specifies credential binding and revocation.
 
 ## Executable prototype workflow
 
 ```mermaid
 flowchart LR
     start([CLI turn]) --> route{Command and policy}
-    route -->|analysis| plan[Plan and validate]
-    plan -->|scoped plan| query[Query warehouse]
-    query -->|one permitted recovery| query
-    query --> render[Render aggregates]
-    route -->|list, read or save| library[Report library]
-    route -->|delete request| preview[Preview exact matches]
-    preview -->|matches| approval[Interrupt for confirmation]
-    approval -->|resume with code| commit[Check challenge and commit]
+    route -->|analysis or data question| plan["Interpret intent and validate"]
+    plan -->|Gemini unavailable or malformed| fallback["Try local parser once"]
+    fallback -->|valid query| query["Query warehouse"]
+    plan -->|valid query| query
+    query -->|one permitted repair or coarser result| query
+    query -->|validated rows or empty selection| render["Render answer"]
+    route -->|list, read or save| library["Report library"]
+    route -->|delete| preview["Preview exact matches"]
+    preview -->|matches| approval["Interrupt for confirmation"]
+    approval -->|resume with code| commit["Validate challenge and commit"]
     approval -->|cancel| done([Finish turn])
     preview -->|no matches| done
     plan -->|schema answer| done
+    fallback -->|schema answer| done
     route -->|session command| done
-    commit --> done
+    route -->|policy rejection| safe["Safe response or clarification"]
+    plan -->|invalid selection or unsupported intent| safe
+    fallback -->|no safe interpretation| safe
+    query -->|denied or recovery exhausted| safe
+    approval -->|invalid confirmation| safe
+    commit -->|expired or changed| safe
+    safe --> done
+    commit -->|deleted count| done
     render --> done
     library --> done
 ```
 
-Each CLI process owns one compiled graph. It creates a fresh run ID for a new turn and uses the pending run ID only for a confirmation or cancellation. The approval node can run again on resume. Preview generation and the SQLite transaction are separate nodes, so resuming the interrupt does not repeat either operation. An intervening question discards the checkpoint and the pending challenge.
+Each CLI process owns a compiled graph. A new turn gets a fresh run ID. Only a confirmation or cancellation resumes the pending run. Preview generation, the interrupt and the SQLite commit occupy separate nodes. An intervening question discards the pending challenge. The CLI reports the deleted count on success. Durable receipts belong to the production flow below.
 
-## One request across the boundary
-
-1. The API verifies the signed identity and resolves tenant, subject, groups and entitlement revision. It fetches the last accepted plan, approved style and eligible method examples. It serializes the current question as data. A follow-up such as “which months explain the gap?” inherits the earlier period and products.
-2. Gemini returns a plan. The API validates field types, metric vocabulary, dates, supported dimensions and explicit filters. Ambiguous business definitions trigger a clarification. The query broker checks current entitlements independently. It submits one parameterized Standard SQL job and attaches a turn reference.
-3. The broker validates the result schema, cohort sizes, dimension values and numeric types. The presenter derives claims from those rows and displays the period, filters and suppression. The API records the safe plan, evidence reference and response outcome. A request to save writes an immutable report with owner and scope revision.
-4. A request to delete enters the library path. A preview resolves owned IDs once. Confirmation revalidates identity, scope, expiration and versions inside one transaction. The model has no deletion capability.
-
-## Deletion sequence
+## Production deletion sequence
 
 ```mermaid
 sequenceDiagram
@@ -70,21 +98,31 @@ sequenceDiagram
     participant R as Report library
     participant DB as PostgreSQL
     U->>API: Delete reports mentioning Client X
-    API->>R: Preview with signed user and tenant
-    R->>DB: Find owned, visible literal matches
-    DB-->>R: IDs, titles and revisions
-    R-->>U: Exact preview, challenge and expiration
+    API->>R: Verified tenant, user, conversation and selection
+    R->>DB: Begin preview transaction and find owned visible matches
+    DB-->>R: Report IDs, titles and immutable versions
+    R->>DB: Insert pending challenge with tenant, user, conversation, scope revision, IDs and versions, expiry, state and HMAC of random secret
+    DB-->>R: Commit snapshot and confirmation record
+    R-->>API: Exact preview, expiry, challenge ID and one-use secret
+    API-->>U: Display preview and confirmation command
     U->>API: Confirm challenge
-    API->>R: Same authenticated user and conversation
-    R->>DB: Lock challenge, verify current grants and match revisions
-    alt Valid and unused
-        R->>DB: Delete snapshot, consume challenge, commit deletion, receipt and outbox
-        R-->>U: Deleted count and receipt
-    else Expired, changed or cancelled
-        R-->>U: Request a new preview
+    API->>R: Bound identity, conversation, challenge ID and secret
+    R->>DB: Begin transaction and lock challenge and snapshot rows
+    R->>DB: Verify secret, pending state, expiry, owner, conversation, grants and every version
+    alt Valid and unchanged
+        R->>DB: Delete exact rows, check count, consume challenge, insert idempotent receipt and audit outbox
+        DB-->>R: Commit all changes atomically
+        R-->>API: Receipt and deleted count
+    else Authenticated retry of committed request
+        DB-->>R: Return existing bound receipt
+        R-->>API: Original outcome
+    else Invalid, expired or changed
+        R->>DB: Roll back without deleting reports
+        R-->>API: Request a new preview
     end
+    API-->>U: Outcome
 ```
 
 ## Deployment boundary
 
-The submitted CLI runs the application, compiler, presenter and library in a single trusted workstation process. Live queries read the public dataset through the compiled, scoped query. The production diagram places the broker and report credentials behind server-side identity checks and adds warehouse-level restrictions. The repository contains the working prototype and the production design.
+The review terminal runs the synthetic CLI on a local machine. Each browser connection gets a private temporary report library. The live CLI uses the same application on an administrator-managed workstation and executes its scoped queries against the public theLook dataset. The production diagram adds corporate identity, warehouse-enforced isolation, a reviewed retrieval index and durable multi-user state.

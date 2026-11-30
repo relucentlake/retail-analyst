@@ -1,0 +1,109 @@
+{
+  "application": {
+    "job_id": "retail_df587f6fb33f4cd8872de96259c57a14_ee57a10b",
+    "started_utc": "2026-11-29T18:41:54.915000+00:00",
+    "ended_utc": "2026-11-29T18:41:55.043000+00:00",
+    "location": "US",
+    "state": "DONE",
+    "cache_hit": true,
+    "maximum_bytes_billed": 100000000,
+    "bytes_processed": 0,
+    "bytes_billed": 0,
+    "sql": "WITH scoped AS (SELECT i.sale_price AS price, o.order_id AS oid, o.user_id AS buyer\n        FROM `bigquery-public-data.thelook_ecommerce.order_items` AS i\n        JOIN `bigquery-public-data.thelook_ecommerce.orders` AS o ON o.order_id = i.order_id AND o.user_id = i.user_id\n        JOIN `bigquery-public-data.thelook_ecommerce.products` AS p ON p.id = i.product_id\n        JOIN `bigquery-public-data.thelook_ecommerce.users` AS u ON u.id = o.user_id\n        WHERE p.id IN (@scope0, @scope1) AND i.status = 'Complete' AND DATE(i.created_at) >= DATE(@start) AND DATE(i.created_at) < DATE(@end)), grouped AS (SELECT SUM(CAST(price AS NUMERIC)) AS revenue, COUNT(*) AS units, COUNT(DISTINCT buyer) AS buyers, COUNT(DISTINCT oid) AS orders FROM scoped HAVING COUNT(DISTINCT buyer) >= 3) SELECT * FROM grouped ORDER BY revenue DESC, units DESC, orders DESC LIMIT @rowlimit",
+    "parameters": [
+      {
+        "parameterType": {
+          "type": "STRING"
+        },
+        "parameterValue": {
+          "value": "2024-01-01"
+        },
+        "name": "start"
+      },
+      {
+        "parameterType": {
+          "type": "STRING"
+        },
+        "parameterValue": {
+          "value": "2027-01-01"
+        },
+        "name": "end"
+      },
+      {
+        "parameterType": {
+          "type": "INT64"
+        },
+        "parameterValue": {
+          "value": "101"
+        },
+        "name": "scope0"
+      },
+      {
+        "parameterType": {
+          "type": "INT64"
+        },
+        "parameterValue": {
+          "value": "102"
+        },
+        "name": "scope1"
+      },
+      {
+        "parameterType": {
+          "type": "INT64"
+        },
+        "parameterValue": {
+          "value": "51"
+        },
+        "name": "rowlimit"
+      }
+    ],
+    "rows": [
+      {
+        "revenue": "97.950000763",
+        "units": 4,
+        "buyers": 4,
+        "orders": 4
+      }
+    ]
+  },
+  "reference": {
+    "job_id": "3cdf4b7e-0ebc-49b9-898e-7cf8f4541c59",
+    "started_utc": "2026-11-29T18:41:56.571000+00:00",
+    "ended_utc": "2026-11-29T18:41:56.736000+00:00",
+    "location": "US",
+    "state": "DONE",
+    "cache_hit": false,
+    "maximum_bytes_billed": 100000000,
+    "bytes_processed": 7652501,
+    "bytes_billed": 10485760,
+    "sql": "SELECT SUM(CAST(sale_price AS NUMERIC)) AS revenue, COUNT(*) AS units, COUNT(DISTINCT user_id) AS buyers\n             FROM `bigquery-public-data.thelook_ecommerce.order_items`\n             WHERE product_id IN UNNEST(@scope) AND status='Complete'\n             AND DATE(created_at) >= '2024-01-01' AND DATE(created_at) < '2027-01-01'\n             HAVING COUNT(DISTINCT user_id)>=3",
+    "parameters": [
+      {
+        "parameterType": {
+          "type": "ARRAY",
+          "arrayType": {
+            "type": "INT64"
+          }
+        },
+        "parameterValue": {
+          "arrayValues": [
+            {
+              "value": "101"
+            },
+            {
+              "value": "102"
+            }
+          ]
+        },
+        "name": "scope"
+      }
+    ],
+    "rows": [
+      {
+        "revenue": "97.950000763",
+        "units": 4,
+        "buyers": 4
+      }
+    ]
+  }
+}
